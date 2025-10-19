@@ -1,104 +1,94 @@
 import asyncio
+import uuid
+from aiogram import Bot, Dispatcher, types
+from aiogram.types import FSInputFile
+from aiogram.filters import Command
+from aiogram import exceptions
 import os
-from aiogram import Bot, Dispatcher
-from aiogram.client.default import DefaultBotProperties
-from aiogram.enums import ParseMode
-from aiogram.filters import CommandStart
-from aiogram.types import Message, FSInputFile
-from dotenv import load_dotenv
 
-# بارگذاری تنظیمات از فایل .env
-load_dotenv()
-BOT_TOKEN = os.getenv("BOT_TOKEN")
-ADMIN_ID = os.getenv("ADMIN_ID")
+# ====== تنظیمات ======
+BOT_TOKEN = os.getenv("BOT_TOKEN")  # توکن ربات
+ADMIN_ID = int(os.getenv("ADMIN_ID"))  # آی‌دی ادمین
 
-# ساخت نمونه Bot و Dispatcher
-bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
-# حافظه‌ی موقت برای فایل‌ها
-uploaded_files = {}
+# دیکشنری برای ذخیره فایل‌ها
+files = {}
 
+# ====== دستور /start ======
+@dp.message(Command("start"))
+async def cmd_start(message: types.Message):
+    await message.answer("سلام! 👋\nفایل خودت رو بفرست (فقط ادمین می‌تونه آپلود کنه).")
 
-# شروع ربات
-@dp.message(CommandStart())
-async def start_cmd(message: Message):
-    await message.answer("سلام 👋\nمن یه ربات آپلودر هستم!\nفقط کافیه یه فایل برام بفرستی.")
-
-
-# وقتی ادمین فایل ارسال کنه
-@dp.message(lambda msg: msg.from_user.id == int(ADMIN_ID) and msg.document)
-async def admin_upload(message: Message):
-    file_id = message.document.file_id
-    file_name = message.document.file_name
-    file_link_id = str(len(uploaded_files) + 1)
-
-    uploaded_files[file_link_id] = {
-        "file_id": file_id,
-        "file_name": file_name
-    }
-
-    await message.answer(
-        f"✅ فایل ذخیره شد!\n"
-        f"📎 لینک دریافت برای کاربران:\n"
-        f"https://t.me/{(await bot.get_me()).username}?start={file_link_id}"
-    )
-
-
-# وقتی کاربر با لینک استارت وارد بشه
-@dp.message(CommandStart(deep_link=True))
-async def get_file(message: Message, command: CommandStart):
-    file_link_id = command.args
-
-    if file_link_id not in uploaded_files:
-        await message.answer("❌ فایل مورد نظر پیدا نشد.")
+# ====== دریافت فایل از ادمین ======
+@dp.message()
+async def handle_file(message: types.Message):
+    # فقط ادمین می‌تونه فایل آپلود کنه
+    if message.from_user.id != ADMIN_ID:
         return
 
-    file_data = uploaded_files[file_link_id]
-    file = FSInputFile.from_file_id(file_data["file_id"])
+    file = None
 
-    sent_message = await message.answer_document(
-        document=file,
-        caption=f"📦 {file_data['file_name']}\n\n⏳ این فایل بعد از ۱ دقیقه حذف می‌شود."
-    )
+    if message.document:
+        file = message.document
+    elif message.photo:
+        file = message.photo[-1]  # بزرگترین سایز عکس
+    elif message.video:
+        file = message.video
+    elif message.animation:  # گیف
+        file = message.animation
+    else:
+        await message.answer("نوع فایل پشتیبانی نمی‌شود.")
+        return
 
-    # صبر کن ۶۰ ثانیه
-    await asyncio.sleep(60)
+    # تولید شناسه یکتا برای فایل
+    file_id = str(uuid.uuid4())
+    files[file_id] = file
 
-    try:
-        # حذف پیام از چت کاربر
-        await bot.delete_message(chat_id=message.chat.id, message_id=sent_message.message_id)
-        # حذف پیام کاربر (استارت)
-        await bot.delete_message(chat_id=message.chat.id, message_id=message.message_id)
-    except Exception as e:
-        print(f"⚠️ خطا در حذف پیام: {e}")
+    await message.answer(f"📎 فایل ذخیره شد.\nلینک موقت برای کاربران:\n/get_{file_id}")
 
-    # حذف فایل از حافظه
-    del uploaded_files[file_link_id]
+# ====== ارسال فایل به کاربر ======
+@dp.message()
+async def send_file_to_user(message: types.Message):
+    if message.text and message.text.startswith("/get_"):
+        file_id = message.text.replace("/get_", "")
+        if file_id not in files:
+            await message.answer("❌ لینک منقضی شده یا اشتباه است.")
+            return
 
+        file = files[file_id]
 
+        # ارسال بر اساس نوع فایل
+        try:
+            if file.mime_type.startswith("image/"):
+                msg_file = await message.answer_photo(file.file_id)
+            elif file.mime_type.startswith("video/"):
+                msg_file = await message.answer_video(file.file_id)
+            elif file.mime_type.startswith("application/") or file.mime_type.startswith("text/"):
+                msg_file = await message.answer_document(file.file_id)
+            elif file.mime_type.startswith("animation/"):
+                msg_file = await message.answer_animation(file.file_id)
+            else:
+                await message.answer("نوع فایل پشتیبانی نمی‌شود.")
+                return
+
+            # پیام هشدار به کاربر
+            msg_notice = await message.answer("⚠️ این فایل فقط برای 1 دقیقه در این چت در دسترس است و بعد از 1 دقیقه پاک خواهد شد.")
+
+            # حذف پیام کاربر بعد از 1 دقیقه
+            await asyncio.sleep(60)
+            await bot.delete_message(chat_id=message.chat.id, message_id=msg_file.message_id)
+            await bot.delete_message(chat_id=message.chat.id, message_id=msg_notice.message_id)
+
+        except exceptions.TelegramAPIError as e:
+            await message.answer(f"❌ خطا در ارسال فایل: {e}")
+
+# ====== اجرای ربات ======
 async def main():
     print("🤖 Bot is running...")
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
+    import asyncio
     asyncio.run(main())
-
-msg_file = await message.answer_document(FSInputFile(files[file_id].file_path))
-await asyncio.sleep(60)
-await bot.delete_message(chat_id=message.chat.id, message_id=msg_file.message_id)
-
-elif message.text and message.text.startswith("/get_"):
-    file_id = message.text.replace("/get_", "")
-    if file_id in files:
-        # ارسال فایل به کاربر
-        msg_file = await message.answer_document(FSInputFile(files[file_id].file_path))
-        # پیام هشدار
-        msg_notice = await message.answer("⚠️ این فایل فقط برای 1 دقیقه در این چت در دسترس است و بعد از 1 دقیقه پاک خواهد شد.")
-        # حذف پیام کاربر بعد از 1 دقیقه
-        await asyncio.sleep(60)
-        await bot.delete_message(chat_id=message.chat.id, message_id=msg_file.message_id)
-        await bot.delete_message(chat_id=message.chat.id, message_id=msg_notice.message_id)
-    else:
-        await message.answer("❌ لینک منقضی شده یا اشتباه است.")
-
