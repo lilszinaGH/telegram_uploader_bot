@@ -83,3 +83,22 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
+
+msg_file = await message.answer_document(FSInputFile(files[file_id].file_path))
+await asyncio.sleep(60)
+await bot.delete_message(chat_id=message.chat.id, message_id=msg_file.message_id)
+
+elif message.text and message.text.startswith("/get_"):
+    file_id = message.text.replace("/get_", "")
+    if file_id in files:
+        # ارسال فایل به کاربر
+        msg_file = await message.answer_document(FSInputFile(files[file_id].file_path))
+        # پیام هشدار
+        msg_notice = await message.answer("⚠️ این فایل فقط برای 1 دقیقه در این چت در دسترس است و بعد از 1 دقیقه پاک خواهد شد.")
+        # حذف پیام کاربر بعد از 1 دقیقه
+        await asyncio.sleep(60)
+        await bot.delete_message(chat_id=message.chat.id, message_id=msg_file.message_id)
+        await bot.delete_message(chat_id=message.chat.id, message_id=msg_notice.message_id)
+    else:
+        await message.answer("❌ لینک منقضی شده یا اشتباه است.")
+
