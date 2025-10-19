@@ -1,0 +1,13 @@
+{
+  "<code>": {
+    "file_id": "ABCDEF...",
+    "chat_id": -100123456789,
+    "message_id": 222,
+    "uploader_id": 123456789,
+    "created_at": 1690000000,
+    "expires_at": 1690000600,
+    "file_type": "document",
+    "caption": "پیام ادمین"
+  },
+  ...
+}
